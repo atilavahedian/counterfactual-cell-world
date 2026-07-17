@@ -1,6 +1,5 @@
 """Training entrypoints."""
 
-from cellworld.training.trainer import TrainingConfig, train_synthetic
+from cellworld.training.trainer import EvaluationConfig, TrainingConfig, train_synthetic
 
-__all__ = ["TrainingConfig", "train_synthetic"]
-
+__all__ = ["EvaluationConfig", "TrainingConfig", "train_synthetic"]
