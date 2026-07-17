@@ -58,4 +58,3 @@ def population_stats(cells: torch.Tensor) -> torch.Tensor:
     q25 = torch.quantile(cells, 0.25, dim=1)
     q75 = torch.quantile(cells, 0.75, dim=1)
     return torch.cat([mean, std, q25, q75], dim=-1)
-

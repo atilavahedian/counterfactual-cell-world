@@ -5,8 +5,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 runs/
+results/*_seed_*/
+results/**/best_model.pt
+results/**/test_predictions.npz
 dist/
 build/
 *.egg-info/
 paper/build/
-

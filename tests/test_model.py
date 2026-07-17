@@ -3,11 +3,13 @@ from __future__ import annotations
 import torch
 
 from cellworld.models import CounterfactualCellWorld, ModelConfig
-from cellworld.models.world import training_loss
+from cellworld.models.world import identity_baseline, training_loss
 
 
 def test_model_forward_shapes_and_loss() -> None:
-    model = CounterfactualCellWorld(ModelConfig(genes=12, cell_types=3, latent_dim=16, hidden_dim=24))
+    model = CounterfactualCellWorld(
+        ModelConfig(genes=12, cell_types=3, latent_dim=16, hidden_dim=24)
+    )
     source = torch.randn(2, 8, 12)
     target = torch.randn(2, 8, 12)
     perturbation = torch.zeros(2, 12)
@@ -32,4 +34,4 @@ def test_model_forward_shapes_and_loss() -> None:
     assert prediction["logvar"].shape == target.shape
     assert prediction["adjacency"].shape == (12, 12)
     assert torch.isfinite(losses["loss"])
-
+    assert torch.equal(identity_baseline(source), source)

@@ -56,10 +56,7 @@ class CounterfactualCellWorld(nn.Module):
         self.time_features = FourierTimeFeatures(bands=6)
 
         context_dim = (
-            config.genes * 4
-            + config.genes
-            + config.hidden_dim
-            + self.time_features.output_dim
+            config.genes * 4 + config.genes + config.hidden_dim + self.time_features.output_dim
         )
         self.context_encoder = MLP(
             context_dim,
@@ -154,7 +151,9 @@ class CounterfactualCellWorld(nn.Module):
         stats = population_stats(source)
         type_features = self.cell_type_embedding(cell_type)
         time_features = self.time_features(time, dose)
-        return self.context_encoder(torch.cat([stats, perturbation, type_features, time_features], dim=-1))
+        return self.context_encoder(
+            torch.cat([stats, perturbation, type_features, time_features], dim=-1)
+        )
 
 
 def gaussian_nll(mean: torch.Tensor, logvar: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
@@ -203,3 +202,9 @@ def mean_shift_baseline(source: torch.Tensor, perturbation: torch.Tensor) -> tor
     centered = source - source_mean
     shifted_mean = torch.tanh(source_mean + perturbation.unsqueeze(1))
     return shifted_mean + centered
+
+
+def identity_baseline(source: torch.Tensor) -> torch.Tensor:
+    """Conservative control: predict that the perturbation changes nothing."""
+
+    return source.clone()

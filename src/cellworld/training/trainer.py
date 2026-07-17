@@ -20,9 +20,19 @@ from cellworld.data import (
 )
 from cellworld.data.synthetic import SyntheticSplitConfig
 from cellworld.data.types import summarize_conditions
-from cellworld.eval import evaluate_population_predictions
+from cellworld.eval import (
+    evaluate_population_predictions,
+    metric_means,
+    stratify_metric_rows,
+    summarize_metric_rows,
+)
 from cellworld.models import CounterfactualCellWorld, ModelConfig
-from cellworld.models.world import deterministic_baseline, mean_shift_baseline, training_loss
+from cellworld.models.world import (
+    deterministic_baseline,
+    identity_baseline,
+    mean_shift_baseline,
+    training_loss,
+)
 from cellworld.utils.config import ensure_dir
 
 
@@ -38,6 +48,13 @@ class TrainingConfig:
     device: str = "auto"
 
 
+@dataclass(frozen=True)
+class EvaluationConfig:
+    bootstrap_samples: int = 2_000
+    confidence: float = 0.95
+    seed: int = 1_729
+
+
 def train_synthetic(config: Dict[str, Any], output_root: str = "runs") -> Path:
     seed = int(config.get("seed", 7))
     _seed_everything(seed)
@@ -45,6 +62,7 @@ def train_synthetic(config: Dict[str, Any], output_root: str = "runs") -> Path:
     world_config = SyntheticWorldConfig(**config["world"])
     split_config = SyntheticSplitConfig(**config["dataset"])
     training_config = TrainingConfig(**config["training"])
+    evaluation_config = EvaluationConfig(**config.get("evaluation", {}))
     model_config = ModelConfig(
         genes=world_config.genes,
         cell_types=world_config.cell_types,
@@ -103,20 +121,56 @@ def train_synthetic(config: Dict[str, Any], output_root: str = "runs") -> Path:
         checkpoint = torch.load(best_path, map_location=device)
         model.load_state_dict(checkpoint["model"])
 
-    test_metrics = _evaluate_loader(model, loaders["test"], device)
-    baseline_metrics = _baseline_metrics(loaders["test"], device)
+    test_rows = _model_condition_rows(model, loaders["test"], device)
+    test_uncertainty = summarize_metric_rows(
+        test_rows,
+        bootstrap_samples=evaluation_config.bootstrap_samples,
+        confidence=evaluation_config.confidence,
+        seed=evaluation_config.seed,
+    )
+    test_metrics = metric_means(test_uncertainty)
+    baseline_rows = _baseline_condition_rows(loaders["test"], device)
+    baseline_uncertainty = {
+        name: summarize_metric_rows(
+            rows,
+            bootstrap_samples=evaluation_config.bootstrap_samples,
+            confidence=evaluation_config.confidence,
+            seed=evaluation_config.seed + index + 1,
+        )
+        for index, (name, rows) in enumerate(baseline_rows.items())
+    }
+    baseline_metrics = {
+        name: metric_means(summary) for name, summary in baseline_uncertainty.items()
+    }
+    stratified_metrics = {
+        "by_combo_order": stratify_metric_rows(
+            test_rows,
+            "combo_order",
+            bootstrap_samples=evaluation_config.bootstrap_samples,
+            confidence=evaluation_config.confidence,
+            seed=evaluation_config.seed + 100,
+        ),
+        "by_cell_type": stratify_metric_rows(
+            test_rows,
+            "cell_type",
+            bootstrap_samples=evaluation_config.bootstrap_samples,
+            confidence=evaluation_config.confidence,
+            seed=evaluation_config.seed + 200,
+        ),
+    }
     artifacts = _save_artifacts(
         run_dir=run_dir,
         model=model,
         ground_truth=ground_truth.adjacency,
         history=history,
         config=config,
-        split_summary={
-            split: summarize_conditions(items)
-            for split, items in splits.items()
-        },
+        split_summary={split: summarize_conditions(items) for split, items in splits.items()},
         test_metrics=test_metrics,
+        test_uncertainty=test_uncertainty,
+        stratified_metrics=stratified_metrics,
         baseline_metrics=baseline_metrics,
+        baseline_uncertainty=baseline_uncertainty,
+        condition_rows=test_rows + [row for rows in baseline_rows.values() for row in rows],
         loader=loaders["test"],
         device=device,
     )
@@ -172,22 +226,86 @@ def _evaluate_loader(
                     prediction=prediction["mean"],
                     target=target,
                     logvar=prediction["logvar"],
+                    source=source,
                 )
             )
     return _average_rows(rows)
 
 
-def _baseline_metrics(loader: DataLoader, device: torch.device) -> Dict[str, Dict[str, float]]:
-    rows = {"direct_shift": [], "mean_shift": []}
+def _model_condition_rows(
+    model: CounterfactualCellWorld,
+    loader: DataLoader,
+    device: torch.device,
+) -> List[Dict[str, object]]:
+    model.eval()
+    rows: List[Dict[str, object]] = []
+    with torch.no_grad():
+        for batch in loader:
+            source, target, perturbation, cell_type, time, dose = _move_batch(batch, device)
+            prediction = model(source, perturbation, cell_type, time, dose)
+            for index in range(source.shape[0]):
+                metrics = evaluate_population_predictions(
+                    prediction["mean"][index : index + 1],
+                    target[index : index + 1],
+                    prediction["logvar"][index : index + 1],
+                    source=source[index : index + 1],
+                )
+                rows.append(_condition_row(batch, index, "model", metrics))
+    return rows
+
+
+def _baseline_condition_rows(
+    loader: DataLoader,
+    device: torch.device,
+) -> Dict[str, List[Dict[str, object]]]:
+    rows: Dict[str, List[Dict[str, object]]] = {
+        "identity": [],
+        "direct_shift": [],
+        "mean_shift": [],
+    }
     with torch.no_grad():
         for batch in loader:
             source, target, perturbation, _, _, _ = _move_batch(batch, device)
-            direct = deterministic_baseline(source, perturbation)
-            shifted = mean_shift_baseline(source, perturbation)
+            predictions = {
+                "identity": identity_baseline(source),
+                "direct_shift": deterministic_baseline(source, perturbation),
+                "mean_shift": mean_shift_baseline(source, perturbation),
+            }
             zeros = torch.zeros_like(target)
-            rows["direct_shift"].append(evaluate_population_predictions(direct, target, zeros))
-            rows["mean_shift"].append(evaluate_population_predictions(shifted, target, zeros))
-    return {name: _average_rows(values) for name, values in rows.items()}
+            for method, prediction in predictions.items():
+                for index in range(source.shape[0]):
+                    metrics = evaluate_population_predictions(
+                        prediction[index : index + 1],
+                        target[index : index + 1],
+                        zeros[index : index + 1],
+                        source=source[index : index + 1],
+                    )
+                    rows[method].append(_condition_row(batch, index, method, metrics))
+    return rows
+
+
+def _condition_row(
+    batch: Dict[str, object],
+    index: int,
+    method: str,
+    metrics: Dict[str, float],
+) -> Dict[str, object]:
+    names = batch["name"]
+    genes = batch["genes"]
+    cell_types = batch["cell_type"]
+    times = batch["time"]
+    doses = batch["dose"]
+    gene_set = genes[index]  # type: ignore[index]
+    return {
+        "method": method,
+        "condition": names[index],  # type: ignore[index]
+        "combo_order": len(gene_set),
+        "genes": "-".join(str(gene) for gene in gene_set),
+        "cell_type": int(cell_types[index].item()),  # type: ignore[index, union-attr]
+        "time": float(times[index].item()),  # type: ignore[index, union-attr]
+        "dose": float(doses[index].item()),  # type: ignore[index, union-attr]
+        **metrics,
+    }
 
 
 def _save_artifacts(
@@ -198,13 +316,18 @@ def _save_artifacts(
     config: Dict[str, Any],
     split_summary: Dict[str, Dict[str, Any]],
     test_metrics: Dict[str, float],
+    test_uncertainty: Dict[str, Dict[str, float | int]],
+    stratified_metrics: Dict[str, Any],
     baseline_metrics: Dict[str, Dict[str, float]],
+    baseline_uncertainty: Dict[str, Dict[str, Dict[str, float | int]]],
+    condition_rows: List[Dict[str, object]],
     loader: DataLoader,
     device: torch.device,
 ) -> Path:
     pd.DataFrame(history).to_csv(run_dir / "history.csv", index=False)
     np.save(run_dir / "ground_truth_graph.npy", ground_truth)
     np.save(run_dir / "learned_graph.npy", model.gene_graph.adjacency().detach().cpu().numpy())
+    pd.DataFrame(condition_rows).to_csv(run_dir / "condition_metrics.csv", index=False)
 
     predictions = _collect_predictions(model, loader, device)
     np.savez_compressed(run_dir / "test_predictions.npz", **predictions)
@@ -213,7 +336,10 @@ def _save_artifacts(
         "config": config,
         "split_summary": split_summary,
         "test_metrics": test_metrics,
+        "test_uncertainty": test_uncertainty,
+        "stratified_metrics": stratified_metrics,
         "baseline_metrics": baseline_metrics,
+        "baseline_uncertainty": baseline_uncertainty,
     }
     with (run_dir / "metrics.json").open("w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=2)
