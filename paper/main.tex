@@ -8,20 +8,20 @@
 
 \title{Counterfactual Cell World: A Controlled Testbed for Single-Cell Perturbation Prediction}
 \author{Atila Vahedian}
-\date{May 2026}
+\date{July 2026}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-This note describes a small research system for predicting how a cell population changes under unseen perturbations. The first version uses a synthetic single-cell world with known regulatory structure, hidden combinatorial interventions, and distribution-level evaluation. The point is not to claim biological discovery. The point is to build a hard, inspectable counterfactual benchmark before moving to real Perturb-seq data.
+This note describes a small research system for predicting how a cell population changes under unseen perturbations. The first version uses a synthetic single-cell world with known regulatory structure, two distinct out-of-distribution protocols, condition-level uncertainty reports, and distribution-level evaluation across five independent worlds. The point is not to claim biological discovery. The point is to build a hard, inspectable counterfactual benchmark before moving to real Perturb-seq data.
 \end{abstract}
 
 \section{Problem}
 
 For each condition, the model observes a source population $X \in \mathbb{R}^{n \times g}$, a perturbation vector $p \in \mathbb{R}^{g}$, a cell type $c$, a dose $d$, and a time value $t$. It predicts a target population $Y \in \mathbb{R}^{n \times g}$.
 
-The difficult case is a held-out perturbation combination. The model may see single perturbations or other combinations during training, but it must predict the target distribution for a combination that was never directly observed.
+We evaluate two difficult cases separately. In the held-out-combination protocol, the model sees the component genes during training but never the exact test combinations. In the unseen-gene protocol, every test intervention contains a gene excluded from all training interventions. This distinction prevents compositional generalization from being confused with zero-shot transfer to a new intervention target.
 
 \section{Model}
 
@@ -58,30 +58,31 @@ x_{k+1}
 
 The stronger indirect term makes direct expression shifting a weak baseline for held-out combinations.
 
+\section{Evaluation}
+
+Every run reports cell-level error, maximum mean discrepancy, energy distance, Gaussian interval coverage, mean gene correlation, perturbation-effect correlation, and effect-direction accuracy. Metrics are first computed per condition, then aggregated with deterministic bootstrap intervals. The benchmark also includes identity, direct-shift, and mean-shift controls. We repeat the frozen configuration over synthetic-world seeds 7, 17, 29, 43, and 71.
+
 \section{Current Result}
 
 \begin{table}[h]
 \centering
-\begin{tabular}{lrrrr}
+\begin{tabular}{llrrrr}
 \toprule
-method & MSE & MAE & MMD & gene corr. \\
+protocol & method & MSE & MAE & MMD & effect corr. \\
 \midrule
-model & 0.0386 & 0.1422 & 0.1021 & 0.8714 \\
-direct shift & 0.1090 & 0.2356 & 0.1711 & 0.7218 \\
-mean shift & 0.1428 & 0.2692 & 0.1905 & 0.7271 \\
+combinations & model & 0.0353 & 0.1378 & 0.0621 & 0.7397 \\
+combinations & direct shift & 0.0897 & -- & 0.1259 & 0.3288 \\
+unseen genes & model & 0.0337 & 0.1338 & 0.0575 & 0.7194 \\
+unseen genes & direct shift & 0.0869 & -- & 0.1180 & 0.3183 \\
 \bottomrule
 \end{tabular}
-\caption{Held-out combinatorial perturbation split from the checked synthetic run. Lower is better except gene correlation.}
+\caption{Five-seed means for the two synthetic OOD protocols. Lower is better for MSE, MAE, and MMD; higher is better for perturbation-effect correlation.}
 \end{table}
 
-\begin{figure}[h]
-\centering
-\includegraphics[width=0.95\linewidth]{../docs/figures/heldout_metrics.png}
-\caption{Held-out metric comparison against two simple baselines.}
-\end{figure}
+Across held-out combinations, model MSE is $0.0353$ with a descriptive 95\% bootstrap interval of $[0.0268, 0.0420]$ across five worlds. The unseen-gene result is similar at $0.0337$ with interval $[0.0262, 0.0382]$. These results establish repeatability inside the generator, not biological validity.
 
 \section{Next Step}
 
-The next serious version should freeze a real Perturb-seq benchmark and report the same metrics by cell type, intervention order, dose, and unseen-gene setting. Public single-cell atlases are available through CELLxGENE, but atlas data and perturbation data should not be mixed casually because tissue, donor, assay, and batch effects can dominate the learning problem.
+The next serious version should freeze a real Perturb-seq benchmark and report the same metrics by cell type, intervention order, dose, donor, batch, and unseen-gene setting. It must compare against established biological perturbation models rather than only synthetic controls. Public single-cell atlases are available through CELLxGENE, but atlas data and perturbation data should not be mixed casually because tissue, donor, assay, and batch effects can dominate the learning problem.
 
 \end{document}
