@@ -26,7 +26,9 @@ class SyntheticSplitConfig:
     val_conditions: int = 18
     test_conditions: int = 18
     max_combo_order: int = 2
+    protocol: str = "heldout_combinations"
     heldout_combo_fraction: float = 0.35
+    heldout_gene_fraction: float = 0.25
 
 
 @dataclass(frozen=True)
@@ -49,11 +51,12 @@ def build_synthetic_splits(
         ground_truth.perturbable_genes,
         max_combo_order=split_config.max_combo_order,
     )
-    rng.shuffle(candidate_gene_sets)
-
-    heldout_count = max(1, int(len(candidate_gene_sets) * split_config.heldout_combo_fraction))
-    heldout_gene_sets = set(candidate_gene_sets[:heldout_count])
-    train_gene_sets = candidate_gene_sets[heldout_count:]
+    train_gene_sets, heldout_gene_sets = _partition_gene_sets(
+        candidate_gene_sets,
+        ground_truth.perturbable_genes,
+        split_config,
+        rng,
+    )
 
     splits = {
         "train": _sample_conditions(
@@ -73,7 +76,7 @@ def build_synthetic_splits(
             rng=rng,
         ),
         "test": _sample_conditions(
-            tuple(heldout_gene_sets),
+            heldout_gene_sets,
             split="test",
             count=split_config.test_conditions,
             world_config=world_config,
@@ -120,6 +123,55 @@ def _candidate_gene_sets(genes: Sequence[int], max_combo_order: int) -> List[Tup
     return candidates
 
 
+def _partition_gene_sets(
+    candidates: Sequence[Tuple[int, ...]],
+    perturbable_genes: Sequence[int],
+    config: SyntheticSplitConfig,
+    rng: np.random.Generator,
+) -> Tuple[List[Tuple[int, ...]], List[Tuple[int, ...]]]:
+    if not 0.0 < config.heldout_combo_fraction < 1.0:
+        raise ValueError("heldout_combo_fraction must be between zero and one")
+    if not 0.0 < config.heldout_gene_fraction < 1.0:
+        raise ValueError("heldout_gene_fraction must be between zero and one")
+
+    if config.protocol == "random_interventions":
+        shuffled = list(candidates)
+        rng.shuffle(shuffled)
+        heldout_count = max(1, int(len(shuffled) * config.heldout_combo_fraction))
+        return shuffled[heldout_count:], shuffled[:heldout_count]
+
+    if config.protocol == "heldout_combinations":
+        singletons = [genes for genes in candidates if len(genes) == 1]
+        combinations_only = [genes for genes in candidates if len(genes) > 1]
+        if not combinations_only:
+            raise ValueError("heldout_combinations requires max_combo_order of at least two")
+        rng.shuffle(singletons)
+        rng.shuffle(combinations_only)
+        heldout_count = max(
+            1,
+            int(len(combinations_only) * config.heldout_combo_fraction),
+        )
+        return singletons + combinations_only[heldout_count:], combinations_only[:heldout_count]
+
+    if config.protocol == "unseen_genes":
+        shuffled_genes = np.asarray(perturbable_genes, dtype=np.int64).copy()
+        rng.shuffle(shuffled_genes)
+        heldout_count = max(1, int(len(shuffled_genes) * config.heldout_gene_fraction))
+        heldout_genes = {int(gene) for gene in shuffled_genes[:heldout_count]}
+        train = [genes for genes in candidates if heldout_genes.isdisjoint(genes)]
+        test = [genes for genes in candidates if not heldout_genes.isdisjoint(genes)]
+        if not train or not test:
+            raise ValueError("unseen_genes produced an empty train or test intervention pool")
+        rng.shuffle(train)
+        rng.shuffle(test)
+        return train, test
+
+    raise ValueError(
+        "Unknown synthetic split protocol. Expected random_interventions, "
+        "heldout_combinations, or unseen_genes."
+    )
+
+
 def _sample_conditions(
     gene_sets: Sequence[Tuple[int, ...]],
     split: str,
@@ -131,8 +183,14 @@ def _sample_conditions(
     if not gene_sets:
         raise ValueError("Need at least one intervention gene set.")
     conditions: List[CellCondition] = []
-    for index in range(count):
-        genes = tuple(gene_sets[int(rng.integers(0, len(gene_sets)))])
+    intervention_order: List[Tuple[int, ...]] = []
+    while len(intervention_order) < count:
+        cycle = list(gene_sets)
+        rng.shuffle(cycle)
+        intervention_order.extend(cycle)
+
+    for index, genes in enumerate(intervention_order[:count]):
+        genes = tuple(genes)
         cell_type = int(rng.integers(0, world_config.cell_types))
         dose = float(rng.uniform(0.55, 1.45))
         time = float(rng.uniform(0.5, 2.0))

@@ -12,7 +12,9 @@ dataset:
   val_conditions: 18
   test_conditions: 18
   max_combo_order: 2
+  protocol: heldout_combinations
   heldout_combo_fraction: 0.35
+  heldout_gene_fraction: 0.25
 model:
   latent_dim: 48
   hidden_dim: 96

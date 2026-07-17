@@ -86,10 +86,13 @@ def summarize_conditions(conditions: Sequence[CellCondition]) -> Dict[str, objec
         split_counts[condition.split] = split_counts.get(condition.split, 0) + 1
         order = len(condition.genes)
         combo_orders[order] = combo_orders.get(order, 0) + 1
+    interventions = sorted({condition.genes for condition in conditions})
     return {
         "conditions": len(conditions),
         "splits": split_counts,
         "combo_orders": combo_orders,
+        "unique_interventions": len(interventions),
+        "interventions": ["-".join(str(gene) for gene in genes) for genes in interventions],
         "genes": conditions[0].gene_count if conditions else 0,
         "cells_per_condition": conditions[0].cell_count if conditions else 0,
     }
