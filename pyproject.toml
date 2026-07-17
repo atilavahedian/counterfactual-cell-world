@@ -27,6 +27,7 @@ dev = [
 
 [project.scripts]
 cellworld-train = "cellworld.cli:train_main"
+cellworld-suite = "cellworld.cli:suite_main"
 
 [build-system]
 requires = ["setuptools>=68", "wheel"]
@@ -42,4 +43,3 @@ pythonpath = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py39"
-
