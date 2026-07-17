@@ -84,7 +84,9 @@ def build_synthetic_splits(
     return splits, ground_truth
 
 
-def _build_ground_truth(config: SyntheticWorldConfig, rng: np.random.Generator) -> SyntheticGroundTruth:
+def _build_ground_truth(
+    config: SyntheticWorldConfig, rng: np.random.Generator
+) -> SyntheticGroundTruth:
     loadings = rng.normal(0.0, 0.55, size=(config.genes, config.programs))
     mask = rng.uniform(size=loadings.shape) < 0.42
     loadings = loadings * mask

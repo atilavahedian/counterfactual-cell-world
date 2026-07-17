@@ -14,4 +14,3 @@ def train_main() -> None:
 
     run_dir = train_synthetic(load_yaml(args.config), output_root=args.output_root)
     print(f"wrote run artifacts to {run_dir}")
-

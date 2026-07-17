@@ -37,7 +37,9 @@ def main() -> None:
 def _plot_history(path: Path, output: Path) -> None:
     history = pd.read_csv(path)
     fig, ax = plt.subplots(figsize=(7.5, 4.4), dpi=160)
-    ax.plot(history["epoch"], history["train_loss"], label="train loss", color="#171717", linewidth=2)
+    ax.plot(
+        history["epoch"], history["train_loss"], label="train loss", color="#171717", linewidth=2
+    )
     ax.plot(history["epoch"], history["val_mmd"], label="val MMD", color="#c45f2d", linewidth=2)
     ax.set_xlabel("epoch")
     ax.set_ylabel("value")
@@ -166,10 +168,26 @@ def _plot_hero(output: Path) -> None:
         neighbors = anchors[np.argsort(np.linalg.norm(anchors - anchor, axis=1))[1:4]]
         for neighbor in neighbors:
             color = "#171717" if anchor[0] < 0 else "#c45f2d"
-            ax.plot([anchor[0], neighbor[0]], [anchor[1], neighbor[1]], color=color, alpha=0.12, lw=0.7)
-    ax.scatter(anchors[:, 0], anchors[:, 1], s=rng.uniform(16, 70, size=len(anchors)), color="#171717", alpha=0.26)
-    ax.scatter(left[:, 0], left[:, 1], s=rng.uniform(12, 48, size=len(left)), color="#4b5b64", alpha=0.26)
-    ax.scatter(right[:, 0], right[:, 1], s=rng.uniform(12, 48, size=len(right)), color="#c45f2d", alpha=0.34)
+            ax.plot(
+                [anchor[0], neighbor[0]], [anchor[1], neighbor[1]], color=color, alpha=0.12, lw=0.7
+            )
+    ax.scatter(
+        anchors[:, 0],
+        anchors[:, 1],
+        s=rng.uniform(16, 70, size=len(anchors)),
+        color="#171717",
+        alpha=0.26,
+    )
+    ax.scatter(
+        left[:, 0], left[:, 1], s=rng.uniform(12, 48, size=len(left)), color="#4b5b64", alpha=0.26
+    )
+    ax.scatter(
+        right[:, 0],
+        right[:, 1],
+        s=rng.uniform(12, 48, size=len(right)),
+        color="#c45f2d",
+        alpha=0.34,
+    )
     ax.set_xlim(-2.75, 2.75)
     ax.set_ylim(-1.35, 1.35)
     fig.tight_layout(pad=0)
